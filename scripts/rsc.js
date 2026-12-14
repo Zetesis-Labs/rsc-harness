@@ -50,6 +50,7 @@ if (['--version', '-v', 'version'].includes(rawArgv[0])) {
 }
 const GENERAL_HELP = [
   'Use: npx @ericrisco/rsc onboard | reassess | add <id...> | install --profile <p> | consult "<text>" | list | capabilities [--full|gap-log] | audit | registry refresh | doctor | sync | agent-model <target> <model|inherit|status> | agents [status|reset <name|--all>] | memory <on|off|status|save|resume|learn|metrics> | emoji <on|off|status> | isolation <on|off|always|status> | risk [--base <ref>] [paths…] | spec gate [specs…] | review consolidate|ledger|escapes | ingest <file...> | copy check <file> | copy rules | sello <on|off|status|…> | worktrees [reap [path] [--confirm]] | backups | restore <id|latest> | upgrade | repair | uninstall <id...> | purge | help',
+  'External wiki: rsc knowledge link <repo> | status | unlink | write <id> <text> | read <id> | list',
   'Any command takes --target <claude|codex|cursor|copilot|gemini|…> (comma-separate for several)',
   '   → without it, rsc uses the assistant already installed here; if two are, it asks instead of guessing.',
 ].join('\n');
@@ -81,6 +82,7 @@ const GLOBAL_VALUE_FLAGS = new Set([
   '--topic', '--target', '--technical-level', '--accompaniment', '--project-kind', '--goal', '--goal-base64', '--software-scope', '--workflow', '--emoji', '--accept-plan',
 ]);
 const COMMANDS = new Set(['ingest', 'copy', 'onboard', 'reassess', 'add', 'install', 'consult', 'catalog', 'audit', 'list', 'doctor', 'memory', 'knowledge-sync', 'git-permissions', 'agent-model', 'agents', 'emoji', 'main', 'isolation', 'sync', 'backups', 'restore', 'upgrade', 'registry', 'worktrees', 'capabilities', 'review', 'risk', 'spec', 'sello', 'repair', 'uninstall', 'purge']);
+COMMANDS.add('knowledge');
 // Sync preserves project decisions. Only these explicit transitions clear an opt-out;
 // a missing local marker alone does not revoke a teammate's declared decision.
 const EXPLICIT_REARMS = {
@@ -1007,6 +1009,10 @@ async function main() {
       say(`Use: npx @ericrisco/rsc ${cmd} ${isMain ? 'lock|unlock' : 'on|off|always'}|status`);
       process.exitCode = 2;
       return;
+    }
+    case 'knowledge': {
+      const { knowledge } = await import('../dist/src/knowledge.js');
+      return void say(JSON.stringify(knowledge(process.cwd(), argv.slice(1)), null, 2));
     }
     case 'knowledge-sync': {
       // On by default; the switch is a PROJECT decision (`.no-knowledge-sync`, recorded in `.rsc.json`

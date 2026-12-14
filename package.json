@@ -22,7 +22,10 @@
     "prompt:audit": "node scripts/prompt-audit.js",
     "design:upstream": "node scripts/design-upstream.js",
     "originality:check": "node scripts/originality-check.js",
-    "test": "node --test",
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build",
+    "pretest": "npm run build",
+    "test": "node --test dist/tests/ts/external-knowledge.js && node --test",
     "coverage": "c8 --reporter=text node --test",
     "version": "npm run manifest && git add manifest.json",
     "prepublishOnly": "npm run manifest && npm run validate && npm run drift:check && npm run originality:check"
@@ -32,9 +35,12 @@
     "ajv": "^8.18.0"
   },
   "devDependencies": {
-    "c8": "^10.1.3"
+    "@types/node": "^18.19.130",
+    "c8": "^10.1.3",
+    "typescript": "^5.9.3"
   },
   "files": [
+    "dist/src",
     "scripts",
     "targets",
     "schema",

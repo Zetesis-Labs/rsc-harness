@@ -182,6 +182,38 @@ read our Sage?"), the `connect-tool` skill researches the vendor's current docs,
 dangerous route (official MCP, API, export, a read-only copy of the database), and builds the folder.
 For a read-only connection, the test also proves that writing fails.
 
+### External decisions wiki (Zetesis-Labs fork)
+
+To try this fork from source, run `npm ci` and `npm run build` in the fork checkout.
+This compiles the new strict TypeScript module for Node.js 18 or later. Run the
+following commands from your code repository, pointing `RSC` at that checkout.
+Use a separate local Git repository for the wiki.
+
+```bash
+RSC=/absolute/path/to/rsc-harness/scripts/rsc.js
+git init ../atlas-memory
+node "$RSC" knowledge link ../atlas-memory
+node "$RSC" knowledge status
+node "$RSC" knowledge write retention "Keep drafts for 45 days."
+node "$RSC" knowledge list
+node "$RSC" knowledge read retention
+git -C ../atlas-memory add 02-DOCS/wiki/decisions/retention.md
+git -C ../atlas-memory commit -m "Document draft retention"
+node "$RSC" knowledge unlink
+```
+
+The link lives in the code repository's local Git configuration (`rsc.knowledgeRoot`).
+Worktrees share the link. Each clone sets its own path. Unlinking leaves all files intact.
+Commands return JSON. IDs start with a lowercase ASCII letter or digit and may contain
+lowercase ASCII letters, digits, underscores and hyphens, up to 100 characters.
+`write` creates a Markdown decision and refuses to replace an existing file.
+Edit existing notes in the wiki checkout and use Git there to commit or share them.
+
+Only explicit `knowledge` commands use this link. If the wiki becomes unavailable,
+the command fails without writing to the code repository. Session journals and
+`memory learn` stay private. Existing wiki files, skills and `knowledge-sync` keep
+their original paths and behavior. Linking does not migrate files or sync remotes.
+
 ### Three lanes, and the agent picks
 
 Every turn takes exactly one lane, and the agent names it in one line, in your language.

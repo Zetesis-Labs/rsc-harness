@@ -13,6 +13,7 @@ node_modules/
 # Per-tool ignores already exist inside each skill's _TEMPLATE/.gitignore.
 
 # build artifacts
+/dist/
 .coverage
 __pycache__/
 *.pyc
