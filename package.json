@@ -25,7 +25,7 @@
     "build": "tsc -p tsconfig.json",
     "prepack": "npm run build",
     "pretest": "npm run build",
-    "test": "node --test dist/tests/ts/external-knowledge.js && node --test",
+    "test": "node --test dist/tests/ts/external-knowledge.js dist/tests/ts/revisions.js && node --test",
     "coverage": "c8 --reporter=text node --test",
     "version": "npm run manifest && git add manifest.json",
     "prepublishOnly": "npm run manifest && npm run validate && npm run drift:check && npm run originality:check"

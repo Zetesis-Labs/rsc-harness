@@ -281,6 +281,33 @@ Different Markdown at the winning scope requires clarification. A matching
 source without a scope also needs an explicit choice. Use `knowledge status` to
 inspect assignments. Plain `read` and `share` still require an unambiguous ID.
 
+#### Keeping a decision's identity and reviewing concurrent edits
+
+Each new decision has a stable `topic_key` in its Markdown frontmatter. A source
+can have one current note per key. A second source can use the same key for an
+exception. Rename files within the decisions directory without changing the key.
+Legacy decisions use their filename stem until the first update adds the key.
+Commit the changes in the memory repository to preserve history across clones.
+
+Read the current note before updating it. Use the returned `checksum` for the
+exact revision you read. Mutating commands default to the project, so use a
+qualified ID for any other source.
+
+```bash
+node "$RSC" knowledge read project:retention
+node "$RSC" knowledge update project:retention "Keep drafts for 14 days." --expected "$CHECKSUM"
+node "$RSC" knowledge proposals project:retention
+node "$RSC" knowledge reconcile project:retention "$PROPOSAL" "Keep drafts for 21 days." --expected "$CURRENT_CHECKSUM"
+```
+
+If another writer has changed the note in this checkout, the stale update
+returns a nonzero exit code and a JSON conflict. The current Markdown stays
+intact. The proposed edit stays in the memory checkout's private Git data.
+Inspect the proposals and current note before reconciling. Use the proposal ID
+and the latest checksum to submit the agreed text. Proposals stay local and
+never participate in resolution. Separate clones still need normal Git
+synchronization. This check covers writers using the CLI in the same checkout.
+
 ### Three lanes, and the agent picks
 
 Every turn takes exactly one lane, and the agent names it in one line, in your language.

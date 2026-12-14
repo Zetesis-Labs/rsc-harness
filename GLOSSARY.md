@@ -23,3 +23,15 @@ The decision from the most specific applicable scope with a matching rule. In de
 **Conflict**
 
 Different answers for the same subject at the highest matching priority. A conflict requires clarification before selecting an answer.
+
+**Topic key**
+
+The stable identity of a decision within a knowledge source. A title or filename can change while the subject stays the same.
+
+**Revision**
+
+The exact content of a decision at the time someone reads it.
+
+**Pending proposal**
+
+An edit based on an older revision that remains available for review. It has no effect on the applicable decision until someone reconciles it with the current revision.

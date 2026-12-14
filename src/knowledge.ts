@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
+import { checksum, proposals, reconcile, updateDecision } from './revisions.js';
 
 const configKey = 'rsc.knowledgeRoot';
 const decisions = '02-DOCS/wiki/decisions';
@@ -14,7 +15,7 @@ function commonDir(root: string) {
   return realpathSync(resolve(root, git(root, 'rev-parse', '--git-common-dir')));
 }
 
-type Source = { source: string; root: string };
+type Source = { source: string; root: string; scope: Scope | null };
 const priority = ['task', 'project', 'technology', 'organization'] as const;
 type Scope = typeof priority[number];
 
@@ -74,16 +75,31 @@ function decisionDir(root: string) {
   return dir;
 }
 
-function listIds(root: string) {
+// An existing note without a topic_key keeps its original filename-based identity.
+function decisionIndex(root: string, only?: string) {
   const dir = decisionDir(root);
-  const entries = dir ? readdirSync(dir, { withFileTypes: true }) : [];
-  return entries.filter(e => e.isFile() && e.name.endsWith('.md'))
-    .map(e => e.name.slice(0, -3)).filter(id => validId.test(id)).sort();
+  const files = new Map<string, string>();
+  if (!dir) return files;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+    const markdown = readFileSync(join(dir, entry.name), 'utf8');
+    const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown)?.[1];
+    const keys = [...(header ?? '').matchAll(/^topic_key:[ \t]*(.*)$/gm)];
+    let id = entry.name.slice(0, -3);
+    if (keys.length) {
+      id = keys[0][1].trim().replace(/^(["'])(.*)\1$/, '$2');
+      if (keys.length !== 1 || !validId.test(id)) throw new Error('Invalid topic_key in ' + entry.name);
+    } else if (!validId.test(id)) continue;
+    if (only && id !== only) continue;
+    if (files.has(id)) throw new Error('Duplicate decision ' + id + ' in ' + files.get(id) + ' and ' + entry.name);
+    files.set(id, decisions + '/' + entry.name);
+  }
+  return files;
 }
 
 function writeDecision(target: Source, id: string, markdown: string) {
   const { root } = target;
-  decisionDir(root);
+  if (decisionIndex(root, id).has(id)) throw new Error('Decision already exists: ' + id);
   const file = decisions + '/' + id + '.md';
   const ignored = spawnSync('git', ['check-ignore', '-q', '--', file], { cwd: root, encoding: 'utf8' });
   if (ignored.status === 0) throw new Error(file + ' is ignored by Git in the linked wiki');
@@ -95,10 +111,11 @@ function writeDecision(target: Source, id: string, markdown: string) {
 
 function readDecision(origin: Source, id: string) {
   const { root } = origin;
-  decisionDir(root);
-  const file = decisions + '/' + id + '.md';
+  const file = decisionIndex(root, id).get(id);
+  if (!file) throw new Error('Unknown decision: ' + origin.source + ':' + id);
   if (!lstatSync(join(root, file)).isFile()) throw new Error('Expected a regular decision file');
-  return { ...origin, path: file, markdown: readFileSync(join(root, file), 'utf8') };
+  const markdown = readFileSync(join(root, file), 'utf8');
+  return { ...origin, id, path: file, markdown, checksum: checksum(markdown) };
 }
 
 export function knowledge(cwd: string, args: string[]) {
@@ -141,15 +158,15 @@ export function knowledge(cwd: string, args: string[]) {
   function lookup(source: string): Source {
     const root = links.get(source);
     if (!root) throw new Error('Unknown knowledge source: ' + source);
-    return { source, root: checkRoot(project, root) };
+    return { source, root: checkRoot(project, root), scope: scopes.get(source) ?? null };
   }
   const all = () => [...links.keys()].map(lookup);
   if (action === 'status' && args.length <= 1) {
-    return { linked: links.size > 0, root: links.get('project'), sources: all().map(s => ({ ...s, scope: scopes.get(s.source) ?? null })) };
+    return { linked: links.size > 0, root: links.get('project'), sources: all() };
   }
   if (!links.size) throw new Error('No external wiki linked. Run rsc knowledge link <repo> first.');
   if (action === 'list' && args.length === 1) {
-    const entries = all().flatMap(({ source, root }) => listIds(root).map(id => ({ source, id })));
+    const entries = all().flatMap(({ source, root, scope }) => [...decisionIndex(root).keys()].sort().map(id => ({ source, scope, id })));
     const ids = entries.map(e => links.size === 1 && e.source === 'project' ? e.id : e.source + ':' + e.id);
     return { root: links.get('project'), ids, entries };
   }
@@ -157,6 +174,15 @@ export function knowledge(cwd: string, args: string[]) {
   if (parts.length > 2 || !parts.every(part => validId.test(part))) throw new Error('Invalid decision id');
   const id = parts.pop()!;
   const source = parts[0];
+  if (action === 'update' && args.length === 5 && args[3] === '--expected') {
+    return updateDecision(readDecision(lookup(source ?? 'project'), id), id, args[4], args[2]);
+  }
+  if (action === 'proposals' && args.length === 2) {
+    return proposals(readDecision(lookup(source ?? 'project'), id), id);
+  }
+  if (action === 'reconcile' && args.length === 6 && args[4] === '--expected') {
+    return reconcile(readDecision(lookup(source ?? 'project'), id), id, args[2], args[5], args[3]);
+  }
   if (action === 'resolve') {
     const task = args[3];
     if (source || !(args.length === 2 || (args.length === 4 && args[2] === '--task'
@@ -164,8 +190,8 @@ export function knowledge(cwd: string, args: string[]) {
       throw new Error('Use rsc knowledge resolve <id> [--task <linked-task>]');
     }
     const active = [...links.keys()].filter(name => scopes.get(name) !== 'task' || name === task);
-    const matches = active.map(lookup).filter(s => listIds(s.root).includes(id)).map(s => {
-      const scope = scopes.get(s.source);
+    const matches = active.map(lookup).filter(s => decisionIndex(s.root, id).has(id)).map(s => {
+      const scope = s.scope;
       if (!scope) throw new Error('Assign a scope with rsc knowledge scope ' + s.source + ' <scope>');
       return { ...s, scope };
     }).sort((a, b) => priority.indexOf(a.scope) - priority.indexOf(b.scope));
@@ -182,12 +208,12 @@ export function knowledge(cwd: string, args: string[]) {
   }
   if (action === 'write' && args.length === 3 && args[2].trim()) {
     const text = args[2];
-    return writeDecision(lookup(source ?? 'project'), id, '---\ntype: decision\n---\n\n' + text + '\n');
+    return writeDecision(lookup(source ?? 'project'), id, '---\ntype: decision\ntopic_key: ' + id + '\n---\n\n' + text + '\n');
   }
 
   function selectedNote() {
     if (source) return readDecision(lookup(source), id);
-    const matches = all().filter(item => listIds(item.root).includes(id));
+    const matches = all().filter(item => decisionIndex(item.root, id).has(id));
     if (!matches.length) throw new Error('Unknown decision: ' + id);
     if (matches.length > 1) {
       throw new Error('Ambiguous decision. Choose ' + matches.map(m => m.source + ':' + id).join(' or '));

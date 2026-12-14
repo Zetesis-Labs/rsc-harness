@@ -52,6 +52,7 @@ const GENERAL_HELP = [
   'Use: npx @ericrisco/rsc onboard | reassess | add <id...> | install --profile <p> | consult "<text>" | list | capabilities [--full|gap-log] | audit | registry refresh | doctor | sync | agent-model <target> <model|inherit|status> | agents [status|reset <name|--all>] | memory <on|off|status|save|resume|learn|metrics> | emoji <on|off|status> | isolation <on|off|always|status> | risk [--base <ref>] [paths…] | spec gate [specs…] | review consolidate|ledger|escapes | ingest <file...> | copy check <file> | copy rules | sello <on|off|status|…> | worktrees [reap [path] [--confirm]] | backups | restore <id|latest> | upgrade | repair | uninstall <id...> | purge | help',
   'External wiki: rsc knowledge link <directory> [--as name] | status | unlink [name] | list | write [name:]id <text> | read [name:]id | share [name:]id <name>',
   'Hierarchy: rsc knowledge scope <name> <organization|technology|project|task> | resolve <id> [--task <name>]',
+  'Revisions: rsc knowledge update [name:]id <text> --expected <checksum> | proposals [name:]id | reconcile [name:]id <proposal> <text> --expected <checksum>',
   'Any command takes --target <claude|codex|cursor|copilot|gemini|…> (comma-separate for several)',
   '   → without it, rsc uses the assistant already installed here; if two are, it asks instead of guessing.',
 ].join('\n');
@@ -1013,7 +1014,9 @@ async function main() {
     }
     case 'knowledge': {
       const { knowledge } = await import('../dist/src/knowledge.js');
-      return void say(JSON.stringify(knowledge(process.cwd(), argv.slice(1)), null, 2));
+      const result = knowledge(process.cwd(), argv.slice(1));
+      if (result.status === 'conflict') process.exitCode = 1;
+      return void say(JSON.stringify(result, null, 2));
     }
     case 'knowledge-sync': {
       // On by default; the switch is a PROJECT decision (`.no-knowledge-sync`, recorded in `.rsc.json`
