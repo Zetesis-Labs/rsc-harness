@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -71,6 +71,12 @@ test('a saved proposal can be reconciled against the current decision', (t) => {
   assert.match(ok('read', 'retention').markdown, /Conservar 45 días tras revisión\./);
   assert.equal(ok('proposals', 'retention').proposals.find((p: { proposal: string }) =>
     p.proposal === conflict.proposal).status, 'reconciled');
+  if (process.platform !== 'win32') {
+    const dir = join(memory, git(memory, 'rev-parse', '--git-path', 'rsc/knowledge-revisions/proposals'));
+    const [topic] = readdirSync(dir);
+    const json = join(dir, topic, conflict.proposal + '.json');
+    assert.equal(statSync(json).mode & 0o077, 0, 'local proposals must stay private after reconciliation');
+  }
 });
 
 test('simultaneous edits leave one winner and one recoverable proposal', async (t) => {
@@ -111,4 +117,21 @@ test('invalid revisions do not change a decision or create a proposal', (t) => {
   assert.notEqual(run('update', 'retention', '', '--expected', original.checksum).status, 0);
   assert.deepEqual(ok('proposals', 'retention').proposals, []);
   assert.match(ok('read', 'retention').markdown, /Conservar 30 días\./);
+});
+
+test('a stale reconciliation keeps both proposals and the current decision intact', (t) => {
+  const { memory, ok, run } = fixture(t);
+  ok('link', memory);
+  ok('write', 'retention', '30 days');
+  const before = ok('read', 'retention');
+  ok('update', 'retention', '45 days', '--expected', before.checksum);
+  const pending = JSON.parse(run('update', 'retention', '60 days', '--expected', before.checksum).stdout);
+  const stale = run('reconcile', 'retention', pending.proposal, '50 days', '--expected', before.checksum);
+  assert.equal(stale.status, 1);
+  const retry = JSON.parse(stale.stdout);
+  assert.equal(retry.status, 'conflict');
+  assert.notEqual(retry.proposal, pending.proposal);
+  assert.match(ok('read', 'retention').markdown, /45 days/);
+  const entries = ok('proposals', 'retention').proposals;
+  assert.deepEqual(entries.map((entry: { status: string }) => entry.status), ['pending', 'pending']);
 });

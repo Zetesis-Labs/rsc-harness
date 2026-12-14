@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export type DecisionNote = { root: string; source: string; path: string; markdown: string };
@@ -33,15 +33,40 @@ function decisionFile(note: DecisionNote, id: string): string {
 }
 
 function privateDir(note: DecisionNote): string {
+  const gitDir = realpathSync(execFileSync('git', ['rev-parse', '--absolute-git-dir'], {
+    cwd: note.root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim());
   const gitPath = execFileSync('git', ['rev-parse', '--git-path', 'rsc/knowledge-revisions'], {
     cwd: note.root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
-  return resolve(note.root, gitPath);
+  const dir = resolve(note.root, gitPath);
+  const suffix = relative(gitDir, dir);
+  if (!suffix || suffix.startsWith('..' + sep) || isAbsolute(suffix)) {
+    throw new Error('Revision storage must stay in the memory Git directory');
+  }
+  ensureDirs(gitDir, dir);
+  return dir;
+}
+
+function ensureDirs(root: string, dir: string, create = true): void {
+  let current = root;
+  for (const part of relative(root, dir).split(sep)) {
+    current = join(current, part);
+    let stat = lstatSync(current, { throwIfNoEntry: false });
+    if (!stat && create) {
+      // Another CLI process can initialize this same directory before acquiring the lock.
+      try { mkdirSync(current, { mode: 0o700 }); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+      stat = lstatSync(current);
+    }
+    if (!stat) throw new Error('Revision storage is missing');
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('Revision storage contains a link');
+  }
 }
 
 function locked<T>(note: DecisionNote, action: () => T): T {
   const dir = privateDir(note);
-  mkdirSync(dir, { recursive: true });
   const lock = join(dir, 'lock');
   for (let attempt = 0; ; attempt++) {
     try { mkdirSync(lock); break; } catch (error) {
@@ -68,10 +93,10 @@ function revisedMarkdown(markdown: string, id: string, text: string): string {
   return match[1] + header + match[3] + '\n' + text.replace(/\n+$/, '') + '\n';
 }
 
-function writeMarkdown(file: string, markdown: string): void {
+function replaceFile(file: string, content: string, mode = lstatSync(file).mode & 0o777): void {
   const temp = file + '.rsc-' + randomUUID();
   try {
-    writeFileSync(temp, markdown, { flag: 'wx' });
+    writeFileSync(temp, content, { flag: 'wx', mode });
     renameSync(temp, file);
   } finally {
     try { unlinkSync(temp); } catch (error) {
@@ -97,8 +122,7 @@ function proposalDir(note: DecisionNote, id: string): string {
 
 function saveProposal(note: DecisionNote, id: string, expected: string, text: string): Proposal {
   const dir = proposalDir(note, id);
-  mkdirSync(dir, { recursive: true });
-  if (!lstatSync(dir).isDirectory()) throw new Error('Invalid proposal directory');
+  ensureDirs(privateDir(note), dir);
   const item: Proposal = {
     proposal: randomUUID(), source: note.source, id, expected, text,
     createdAt: new Date().toISOString(), status: 'pending',
@@ -111,7 +135,7 @@ function readProposals(note: DecisionNote, id: string): Proposal[] {
   const dir = proposalDir(note, id);
   const stat = lstatSync(dir, { throwIfNoEntry: false });
   if (!stat) return [];
-  if (!stat.isDirectory()) throw new Error('Invalid proposal directory');
+  ensureDirs(privateDir(note), dir, false);
   return readdirSync(dir).filter(name => /^[a-f0-9-]{36}\.json$/.test(name)).map(name => {
     const file = join(dir, name);
     if (!lstatSync(file).isFile()) throw new Error('Invalid proposal file');
@@ -125,11 +149,14 @@ function readProposals(note: DecisionNote, id: string): Proposal[] {
   }).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.proposal.localeCompare(b.proposal));
 }
 
-export function updateDecision(note: DecisionNote, id: string, expected: string, text: string): object {
+export function updateDecision(note: DecisionNote, id: string, expected: string, text: string, proposal?: string) {
+  if (proposal !== undefined && !/^[a-f0-9-]{36}$/.test(proposal)) throw new Error('Invalid proposal id');
   if (!validChecksum.test(expected)) throw new Error('Invalid expected checksum');
   if (!text.trim()) throw new Error('Decision text must not be empty');
   return locked(note, () => {
     const file = decisionFile(note, id);
+    const item = proposal && readProposals(note, id).find(entry => entry.proposal === proposal);
+    if (proposal && (!item || item.status !== 'pending')) throw new Error('Unknown or reconciled proposal');
     const current = readFileSync(file, 'utf8');
     parsedHeader(current, id);
     const actual = checksum(current);
@@ -139,8 +166,12 @@ export function updateDecision(note: DecisionNote, id: string, expected: string,
         checksum: actual, markdown: current, proposal: saved.proposal };
     }
     const markdown = revisedMarkdown(current, id, text);
-    writeMarkdown(file, markdown);
-    return { status: 'updated', source: note.source, id, path: note.path, checksum: checksum(markdown), markdown };
+    replaceFile(file, markdown);
+    if (item) {
+      replaceFile(join(proposalDir(note, id), item.proposal + '.json'),
+        JSON.stringify({ ...item, status: 'reconciled' }) + '\n', 0o600);
+    }
+    return { status: 'updated', source: note.source, id, path: note.path, checksum: checksum(markdown), markdown, proposal };
   });
 }
 
@@ -149,30 +180,5 @@ export function proposals(note: DecisionNote, id: string): object {
     const current = readFileSync(decisionFile(note, id), 'utf8');
     return { source: note.source, id, path: note.path, checksum: checksum(current),
       proposals: readProposals(note, id) };
-  });
-}
-
-export function reconcile(note: DecisionNote, id: string, proposal: string, expected: string, text: string): object {
-  if (!/^[a-f0-9-]{36}$/.test(proposal)) throw new Error('Invalid proposal id');
-  if (!validChecksum.test(expected)) throw new Error('Invalid expected checksum');
-  if (!text.trim()) throw new Error('Decision text must not be empty');
-  return locked(note, () => {
-    const file = decisionFile(note, id);
-    const item = readProposals(note, id).find(entry => entry.proposal === proposal);
-    if (!item || item.status !== 'pending') throw new Error('Unknown or reconciled proposal');
-    const current = readFileSync(file, 'utf8');
-    parsedHeader(current, id);
-    const actual = checksum(current);
-    if (actual !== expected) {
-      const saved = saveProposal(note, id, expected, text);
-      return { status: 'conflict', source: note.source, id, path: note.path,
-        checksum: actual, markdown: current, proposal: saved.proposal };
-    }
-    const markdown = revisedMarkdown(current, id, text);
-    writeMarkdown(file, markdown);
-    writeMarkdown(join(proposalDir(note, id), proposal + '.json'),
-      JSON.stringify({ ...item, status: 'reconciled' }) + '\n');
-    return { status: 'updated', source: note.source, id, path: note.path,
-      checksum: checksum(markdown), markdown, proposal };
   });
 }
