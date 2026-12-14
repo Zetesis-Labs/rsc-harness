@@ -214,6 +214,45 @@ the command fails without writing to the code repository. Session journals and
 `memory learn` stay private. Existing wiki files, skills and `knowledge-sync` keep
 their original paths and behavior. Linking does not migrate files or sync remotes.
 
+#### Using several memory sources
+
+Each source can point to the root of a separate Git checkout or to an existing
+directory inside one. The example uses two folders in one repository and a third
+source in its own repository. The same commands work with all three folders in
+one checkout or with three separate checkouts.
+
+```bash
+git init ../memory
+mkdir -p ../memory/projects/atlas ../memory/technologies/payload
+git init ../organization
+node "$RSC" knowledge link ../memory/projects/atlas
+node "$RSC" knowledge link ../memory/technologies/payload --as payload
+node "$RSC" knowledge link ../organization --as org
+node "$RSC" knowledge status
+node "$RSC" knowledge write retention "Keep drafts for 7 days here."
+node "$RSC" knowledge write org:retention "Keep drafts for 45 days by default."
+node "$RSC" knowledge list
+node "$RSC" knowledge read project:retention
+node "$RSC" knowledge read org:retention
+node "$RSC" knowledge write migrations "Generate migrations from the schema."
+node "$RSC" knowledge share migrations payload
+node "$RSC" knowledge unlink org
+```
+
+- The default link is called `project`. A plain `write` always uses it. A named
+  write requires an explicit destination. Source names follow the ID rules.
+  To move a named link, unlink that name first.
+- `list` includes the source of each note. `read retention` searches every source
+  and asks you to qualify the ID if several sources match. If a directory is
+  unavailable, use a qualified read to query a remaining source directly.
+- `share migrations payload` copies the entire Markdown file from `project` to
+  `payload` once. Review the content first. The command leaves the original intact,
+  refuses to overwrite an existing note and never commits or pushes.
+- In a second project, link only the sources it needs. Each folder contains its
+  own `02-DOCS/wiki/decisions/`. Folder selection controls CLI discovery.
+  Anyone with access to the Git repository can read the other folders too.
+  Use separate repositories for different access permissions.
+
 ### Three lanes, and the agent picks
 
 Every turn takes exactly one lane, and the agent names it in one line, in your language.

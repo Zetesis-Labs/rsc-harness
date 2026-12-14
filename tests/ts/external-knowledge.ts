@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -130,5 +130,107 @@ test('linking a wiki keeps session history and approved private lessons out of i
   assert.equal(lesson.saved, true);
   assert.deepEqual(ok('list').ids, []);
   assert.equal(git(wiki, 'status', '--porcelain', '--ignored'), '');
+  assert.equal(git(code, 'status', '--porcelain'), '');
+});
+
+test('one memory Git can host project and technology folders with distinct origins', (t) => {
+  const { code, wiki, ok } = project(t);
+  const atlas = join(wiki, 'projects', 'atlas');
+  const payload = join(wiki, 'technology', 'payload');
+  mkdirSync(atlas, { recursive: true });
+  mkdirSync(payload, { recursive: true });
+  ok('link', atlas);
+  ok('link', payload, '--as', 'payload');
+  ok('write', 'local-rule', 'Atlas only');
+  assert.equal(ok('write', 'payload:migrations', 'Generate migrations').source, 'payload');
+  assert.deepEqual(ok('list').entries, [
+    { source: 'project', id: 'local-rule' }, { source: 'payload', id: 'migrations' },
+  ]);
+  assert.equal(ok('read', 'migrations').root, payload);
+  assert.deepEqual(git(wiki, 'ls-files', '--others').split('\n'), [
+    'projects/atlas/02-DOCS/wiki/decisions/local-rule.md',
+    'technology/payload/02-DOCS/wiki/decisions/migrations.md',
+  ]);
+  assert.equal(git(code, 'status', '--porcelain'), '');
+});
+
+test('distinct Git sources keep conflicting ids and require an explicit choice', (t) => {
+  const { code, wiki, ok, run } = project(t);
+  const org = join(code, '..', 'org');
+  git(code, 'init', '-q', org);
+  ok('link', wiki);
+  ok('link', org, '--as', 'org');
+  ok('write', 'retention', '7');
+  ok('write', 'org:retention', '45');
+  const ambiguous = run('read', 'retention');
+  assert.notEqual(ambiguous.status, 0);
+  assert.match(ambiguous.stderr, /project:retention/);
+  assert.match(ambiguous.stderr, /org:retention/);
+  assert.match(ok('read', 'project:retention').markdown, /7/);
+  assert.match(ok('read', 'org:retention').markdown, /45/);
+  assert.deepEqual(ok('list').ids, ['project:retention', 'org:retention']);
+  ok('unlink', 'org');
+  assert.equal(ok('read', 'retention').source, 'project');
+  assert.equal(git(org, 'ls-files', '--others'), '02-DOCS/wiki/decisions/retention.md');
+});
+
+test('Atlas shares only the selected note with Boreal across a mix of folders and repos', (t) => {
+  const { code, wiki, ok, run } = project(t);
+  const stack = join(code, '..', 'technology');
+  const payload = join(stack, 'payload');
+  const boreal = join(code, '..', 'boreal');
+  git(code, 'init', '-q', stack);
+  mkdirSync(payload);
+  git(code, 'init', '-q', boreal);
+  const consumer = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [cli, 'knowledge', ...args], {
+    cwd: boreal, encoding: 'utf8',
+  }));
+  ok('link', wiki);
+  ok('link', payload, '--as', 'payload');
+  consumer('link', payload, '--as', 'payload');
+  ok('write', 'private', 'Atlas only');
+  ok('write', 'migration', 'Reusable lesson');
+  assert.deepEqual(consumer('list').entries, []);
+  assert.equal(ok('share', 'migration', 'payload').source, 'payload');
+  assert.deepEqual(consumer('list').ids, ['payload:migration']);
+  assert.equal(consumer('read', 'migration').markdown, ok('read', 'project:migration').markdown);
+  assert.notEqual(run('share', 'migration', 'payload').status, 0);
+  assert.notEqual(run('share', 'private', 'unknown').status, 0);
+  assert.equal(git(stack, 'ls-files', '--others'), 'payload/02-DOCS/wiki/decisions/migration.md');
+  assert.equal(git(boreal, 'status', '--porcelain'), '');
+});
+
+test('aliases cannot silently replace the project or redirect an existing source', (t) => {
+  const { code, wiki, run, ok } = project(t);
+  const stack = join(code, '..', 'technology');
+  git(code, 'init', '-q', stack);
+  ok('link', wiki);
+  assert.notEqual(run('link', stack, '--as', 'project').status, 0);
+  assert.notEqual(run('link', wiki, '--as', 'duplicate').status, 0);
+  ok('link', stack, '--as', 'tech');
+  const other = join(stack, 'other');
+  mkdirSync(other);
+  assert.notEqual(run('link', other, '--as', 'tech').status, 0);
+  assert.notEqual(run('link', other, '--as', 'bad:name').status, 0);
+  assert.notEqual(run('link', stack).status, 0);
+  assert.equal(ok('status').root, wiki);
+  assert.equal(ok('status').sources.length, 2);
+  assert.equal(ok('write', 'tech:ok', 'Shared').root, join(wiki, '..', 'technology'));
+});
+
+test('an offline source prevents incomplete reads but cannot redirect writes', (t) => {
+  const { code, wiki, ok, run } = project(t);
+  const stack = join(code, '..', 'technology');
+  git(code, 'init', '-q', stack);
+  ok('link', wiki);
+  ok('link', stack, '--as', 'tech');
+  ok('write', 'retention', '7');
+  rmSync(stack, { recursive: true });
+  assert.notEqual(run('read', 'retention').status, 0);
+  assert.notEqual(run('list').status, 0);
+  assert.notEqual(run('write', 'tech:remote', '45').status, 0);
+  assert.match(ok('read', 'project:retention').markdown, /7/);
+  assert.equal(ok('unlink', 'tech').linked, true);
+  assert.deepEqual(ok('list').ids, ['retention']);
   assert.equal(git(code, 'status', '--porcelain'), '');
 });
