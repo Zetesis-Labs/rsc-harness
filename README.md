@@ -277,7 +277,8 @@ the example returns the project's 7 days and identifies the organization's
 45-day default as overridden. The response includes the winning note and path,
 the priority order of matching scopes and the other sources that agree or lose.
 
-Different Markdown at the winning scope requires clarification. A matching
+Different decision bodies at the winning scope require clarification. The
+comparison ignores frontmatter, line endings and outer whitespace. A matching
 source without a scope also needs an explicit choice. Use `knowledge status` to
 inspect assignments. Plain `read` and `share` still require an unambiguous ID.
 

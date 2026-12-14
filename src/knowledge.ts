@@ -1,11 +1,16 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { checksum, proposals, reconcile, updateDecision } from './revisions.js';
+import { checksum, proposals, updateDecision } from './revisions.js';
 
 const configKey = 'rsc.knowledgeRoot';
 const decisions = '02-DOCS/wiki/decisions';
 const validId = /^[a-z0-9][a-z0-9_-]{0,99}$/;
+const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+
+function decisionBody(markdown: string) {
+  return markdown.replace(frontmatter, '').replace(/\r\n/g, '\n').trim();
+}
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd();
@@ -83,7 +88,7 @@ function decisionIndex(root: string, only?: string) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
     const markdown = readFileSync(join(dir, entry.name), 'utf8');
-    const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown)?.[1];
+    const header = frontmatter.exec(markdown)?.[1];
     const keys = [...(header ?? '').matchAll(/^topic_key:[ \t]*(.*)$/gm)];
     let id = entry.name.slice(0, -3);
     if (keys.length) {
@@ -181,7 +186,7 @@ export function knowledge(cwd: string, args: string[]) {
     return proposals(readDecision(lookup(source ?? 'project'), id), id);
   }
   if (action === 'reconcile' && args.length === 6 && args[4] === '--expected') {
-    return reconcile(readDecision(lookup(source ?? 'project'), id), id, args[2], args[5], args[3]);
+    return updateDecision(readDecision(lookup(source ?? 'project'), id), id, args[5], args[3], args[2]);
   }
   if (action === 'resolve') {
     const task = args[3];
@@ -199,7 +204,7 @@ export function knowledge(cwd: string, args: string[]) {
     const winner = matches[0];
     const peers = matches.filter(item => item.scope === winner.scope).map(item => readDecision(item, id));
     const agreeing = peers.map(note => note.source);
-    if (peers.some(note => note.markdown !== peers[0].markdown)) {
+    if (new Set(peers.map(note => decisionBody(note.markdown))).size > 1) {
       throw new Error('Conflicting ' + winner.scope + ' decisions. Clarify ' + agreeing.map(name => name + ':' + id).join(' or '));
     }
     const overridden = matches.slice(peers.length).map(({ source, scope }) => ({ source, scope }));

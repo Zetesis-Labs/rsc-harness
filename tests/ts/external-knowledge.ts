@@ -420,3 +420,18 @@ test('scope: explicit reads and listings retain origin and scope without resolvi
   assert.equal(ok('read', 'team:limit').scope, 'organization');
   assert.deepEqual(ok('list').entries, [{ source: 'team', scope: 'organization', id: 'limit' }]);
 });
+
+test('scope: matching decision bodies agree despite different titles and line endings', (t) => {
+  const { wiki, ok } = project(t);
+  for (const name of ['cms', 'web']) {
+    const dir = join(wiki, name);
+    mkdirSync(dir);
+    ok('link', dir, '--as', name);
+    ok('scope', name, 'technology');
+    ok('write', name + ':limit', '45');
+  }
+  writeFileSync(join(wiki, 'cms', '02-DOCS/wiki/decisions/limit.md'),
+    '---\r\ntype: decision\r\ntitle: CMS\r\ntopic_key: limit\r\n---\r\n\r\n45\r\n');
+  assert.deepEqual(ok('resolve', 'limit').agreeing, ['cms', 'web']);
+  assert.notEqual(ok('read', 'cms:limit').checksum, ok('read', 'web:limit').checksum);
+});
