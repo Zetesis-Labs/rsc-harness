@@ -235,7 +235,7 @@ node "$RSC" knowledge list
 node "$RSC" knowledge read project:retention
 node "$RSC" knowledge read org:retention
 node "$RSC" knowledge write migrations "Generate migrations from the schema."
-node "$RSC" knowledge share migrations payload
+node "$RSC" knowledge share project:migrations payload
 node "$RSC" knowledge unlink org
 ```
 
@@ -245,8 +245,9 @@ node "$RSC" knowledge unlink org
 - `list` includes the source of each note. `read retention` searches every source
   and asks you to qualify the ID if several sources match. If a directory is
   unavailable, use a qualified read to query a remaining source directly.
-- `share migrations payload` copies the entire Markdown file from `project` to
-  `payload` once. Review the content first. The command leaves the original intact,
+- `share project:migrations payload` copies the entire Markdown file from `project`
+  to `payload` once. As with `read`, omitting the source requires a unique match.
+  Review the content first. The command leaves the original intact,
   refuses to overwrite an existing note and never commits or pushes.
 - In a second project, link only the sources it needs. Each folder contains its
   own `02-DOCS/wiki/decisions/`. Folder selection controls CLI discovery.

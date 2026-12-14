@@ -30,7 +30,7 @@ function sourceKey(name: string) {
   return name === 'project' ? configKey : 'rsc-knowledge.' + name + '.path';
 }
 
-// Keep P0.1's local link as the default. Named sources are local to the same clone.
+// Existing clones keep rsc.knowledgeRoot as their project source without migrating their Git config.
 function sources(project: string): Map<string, string> {
   const result = spawnSync('git', ['config', '--local', '-z', '--get-regexp',
     '^rsc[.]knowledgeroot$|^rsc-knowledge[.][a-z0-9_-]+[.]path$'], { cwd: project, encoding: 'utf8' });
@@ -86,13 +86,17 @@ function readDecision(origin: Source, id: string) {
 }
 
 export function knowledge(cwd: string, args: string[]) {
-  const [action = 'status', value, text] = args;
+  const [action = 'status'] = args;
   const project = realpathSync(git(cwd, 'rev-parse', '--show-toplevel'));
   const links = sources(project);
-  if (action === 'link' && value && (args.length === 2 || (args.length === 4 && text === '--as'))) {
-    const source = args[3] ?? 'project';
-    if (args[3] === 'project') throw new Error('The project source is reserved. Use link without --as.');
-    const root = checkRoot(project, realpathSync(resolve(cwd, value)));
+  if (action === 'link') {
+    const [, directory, option, alias] = args;
+    if (!directory || !(args.length === 2 || (args.length === 4 && option === '--as'))) {
+      throw new Error('Use rsc knowledge link <directory> [--as name]');
+    }
+    const source = alias ?? 'project';
+    if (alias === 'project') throw new Error('The project source is reserved. Use link without --as.');
+    const root = checkRoot(project, realpathSync(resolve(cwd, directory)));
     if (source !== 'project' && links.has(source) && links.get(source) !== root) {
       throw new Error('Unlink the existing source before changing its location: ' + source);
     }
@@ -103,7 +107,7 @@ export function knowledge(cwd: string, args: string[]) {
     return { linked: true, source, root };
   }
   if (action === 'unlink' && args.length <= 2) {
-    const source = value ?? 'project';
+    const source = args[1] ?? 'project';
     git(project, 'config', '--local', '--unset-all', sourceKey(source));
     return { linked: links.size > 1, removed: source };
   }
@@ -123,19 +127,16 @@ export function knowledge(cwd: string, args: string[]) {
     const ids = entries.map(e => links.size === 1 && e.source === 'project' ? e.id : e.source + ':' + e.id);
     return { root: links.get('project'), ids, entries };
   }
-  const parts = (value ?? '').split(':');
+  const parts = (args[1] ?? '').split(':');
   if (parts.length > 2 || !parts.every(part => validId.test(part))) throw new Error('Invalid decision id');
   const id = parts.pop()!;
   const source = parts[0];
-  if (action === 'share' && args.length === 3 && !source && text !== 'project') {
-    const target = lookup(text);
-    const note = readDecision(lookup('project'), id);
-    return writeDecision(target, id, note.markdown);
-  }
-  if (action === 'write' && args.length === 3 && text.trim()) {
+  if (action === 'write' && args.length === 3 && args[2].trim()) {
+    const text = args[2];
     return writeDecision(lookup(source ?? 'project'), id, '---\ntype: decision\n---\n\n' + text + '\n');
   }
-  if (action === 'read' && args.length === 2) {
+
+  function selectedNote() {
     if (source) return readDecision(lookup(source), id);
     const matches = all().filter(item => listIds(item.root).includes(id));
     if (!matches.length) throw new Error('Unknown decision: ' + id);
@@ -144,5 +145,15 @@ export function knowledge(cwd: string, args: string[]) {
     }
     return readDecision(matches[0], id);
   }
-  throw new Error('Use rsc knowledge link <directory> [--as name] | status | unlink [name] | list | write [name:]id <text> | read [name:]id | share <id> <name>');
+
+  if (action === 'read' && args.length === 2) return selectedNote();
+  if (action === 'share' && args.length === 3) {
+    const destination = args[2];
+    if (destination === 'project') throw new Error('Choose a named destination for sharing');
+    const target = lookup(destination);
+    const note = selectedNote();
+    if (note.source === destination) throw new Error('Choose a different destination');
+    return writeDecision(target, id, note.markdown);
+  }
+  throw new Error('Use rsc knowledge link <directory> [--as name] | status | unlink [name] | list | write [name:]id <text> | read [name:]id | share [name:]id <name>');
 }

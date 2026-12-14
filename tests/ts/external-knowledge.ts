@@ -234,3 +234,20 @@ test('an offline source prevents incomplete reads but cannot redirect writes', (
   assert.deepEqual(ok('list').ids, ['retention']);
   assert.equal(git(code, 'status', '--porcelain'), '');
 });
+
+test('share requires a qualified origin for ambiguous notes and copies exactly that version', (t) => {
+  const { code, wiki, ok, run } = project(t);
+  const stack = join(code, '..', 'technology');
+  const org = join(code, '..', 'organization');
+  git(code, 'init', '-q', stack);
+  git(code, 'init', '-q', org);
+  ok('link', wiki);
+  ok('link', stack, '--as', 'tech');
+  ok('link', org, '--as', 'org');
+  ok('write', 'retention', 'Private exception');
+  ok('write', 'org:retention', 'Organization rule');
+  assert.match(run('share', 'retention', 'tech').stderr, /Ambiguous/);
+  assert.equal(git(stack, 'status', '--porcelain'), '');
+  ok('share', 'org:retention', 'tech');
+  assert.equal(ok('read', 'tech:retention').markdown, '---\ntype: decision\n---\n\nOrganization rule\n');
+});
