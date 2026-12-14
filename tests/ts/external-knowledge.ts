@@ -251,3 +251,67 @@ test('share requires a qualified origin for ambiguous notes and copies exactly t
   ok('share', 'org:retention', 'tech');
   assert.equal(ok('read', 'tech:retention').markdown, '---\ntype: decision\n---\n\nOrganization rule\n');
 });
+
+test('scope: Atlas inherits the organization rule while Boreal explains its project exception', (t) => {
+  const { code, wiki, ok } = project(t);
+  const org = join(code, '..', 'org');
+  git(code, 'init', '-q', org);
+  ok('link', wiki);
+  ok('link', org, '--as', 'team');
+  ok('scope', 'team', 'organization');
+  ok('write', 'team:retention', '45 days');
+  const atlas = ok('resolve', 'retention');
+  assert.equal(atlas.scope, 'organization');
+  assert.equal(atlas.source, 'team');
+  assert.match(atlas.markdown, /45 days/);
+  const boreal = project(t);
+  boreal.ok('link', boreal.wiki);
+  boreal.ok('link', org, '--as', 'team');
+  boreal.ok('scope', 'team', 'organization');
+  boreal.ok('write', 'retention', '7 days');
+  const result = boreal.ok('resolve', 'retention');
+  assert.equal(result.scope, 'project');
+  assert.equal(result.source, 'project');
+  assert.equal(result.path, '02-DOCS/wiki/decisions/retention.md');
+  assert.match(result.markdown, /7 days/);
+  assert.deepEqual(result.overridden, [{ source: 'team', scope: 'organization' }]);
+  assert.match(result.reason, /project.*organization/);
+  assert.equal(git(boreal.code, 'status', '--porcelain'), '');
+});
+
+test('scope: task overrides project for one query, technology overrides organization otherwise', (t) => {
+  const { wiki, ok, run } = project(t);
+  ok('link', wiki);
+  for (const [name, scope] of [['org', 'organization'], ['payload', 'technology'], ['import', 'task'], ['other', 'task']]) {
+    const dir = join(wiki, name);
+    mkdirSync(dir);
+    ok('link', dir, '--as', name);
+    ok('scope', name, scope);
+    ok('write', name + ':limit', name);
+  }
+  assert.equal(ok('resolve', 'limit').source, 'payload');
+  ok('write', 'limit', 'standard');
+  assert.equal(ok('resolve', 'limit', '--task', 'import').source, 'import');
+  assert.equal(ok('resolve', 'limit').source, 'project');
+  assert.notEqual(run('resolve', 'limit', '--task', 'unknown').status, 0);
+  assert.notEqual(run('resolve', 'limit', '--task', 'org').status, 0);
+  assert.notEqual(run('read', 'limit').status, 0);
+});
+
+test('scope: identical rules agree, conflicting rules at the winning scope require clarification', (t) => {
+  const { wiki, ok, run } = project(t);
+  for (const name of ['cms', 'web']) {
+    const dir = join(wiki, name);
+    mkdirSync(dir);
+    ok('link', dir, '--as', name);
+    ok('scope', name, 'technology');
+    ok('write', name + ':same', '45');
+    ok('write', name + ':conflict', name);
+  }
+  const both = ok('resolve', 'same');
+  assert.deepEqual(both.agreeing, ['cms', 'web']);
+  assert.deepEqual(both.overridden, []);
+  const conflict = run('resolve', 'conflict');
+  assert.notEqual(conflict.status, 0);
+  assert.match(conflict.stderr, /clarify.*cms:conflict.*web:conflict/i);
+});

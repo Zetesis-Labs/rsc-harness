@@ -15,6 +15,18 @@ function commonDir(root: string) {
 }
 
 type Source = { source: string; root: string };
+const priority = ['task', 'project', 'technology', 'organization'] as const;
+type Scope = typeof priority[number];
+
+function checkedScope(value: string): Scope {
+  const scope = priority.find(level => level === value);
+  if (!scope) throw new Error('Expected scope ' + priority.join(', '));
+  return scope;
+}
+
+function scopeKey(name: string) {
+  return 'rsc-knowledge.' + name + '.scope';
+}
 
 function checkRoot(project: string, root: string) {
   const repo = realpathSync(git(root, 'rev-parse', '--show-toplevel'));
@@ -31,20 +43,24 @@ function sourceKey(name: string) {
 }
 
 // Existing clones keep rsc.knowledgeRoot as their project source without migrating their Git config.
-function sources(project: string): Map<string, string> {
+function sources(project: string) {
+  const links = new Map<string, string>();
+  const scopes = new Map<string, Scope>([['project', 'project']]);
   const result = spawnSync('git', ['config', '--local', '-z', '--get-regexp',
-    '^rsc[.]knowledgeroot$|^rsc-knowledge[.][a-z0-9_-]+[.]path$'], { cwd: project, encoding: 'utf8' });
-  if (result.status === 1) return new Map();
+    '^rsc[.]knowledgeroot$|^rsc-knowledge[.][a-z0-9_-]+[.](path|scope)$'], { cwd: project, encoding: 'utf8' });
+  if (result.status === 1) return { links, scopes };
   if (result.status !== 0) throw new Error(result.stderr || 'Cannot read local Git configuration');
-  const found = new Map<string, string>();
   for (const pair of result.stdout.split('\0').filter(Boolean)) {
     const split = pair.indexOf('\n');
     const key = pair.slice(0, split);
     const name = key === configKey.toLowerCase() ? 'project' : key.split('.')[1];
-    if (split < 0 || found.has(name)) throw new Error('Invalid or duplicate wiki configuration for ' + name);
-    found.set(name, pair.slice(split + 1));
+    const isScope = key.endsWith('.scope');
+    if (split < 0 || (isScope ? scopes : links).has(name)) throw new Error('Invalid or duplicate wiki configuration for ' + name);
+    const value = pair.slice(split + 1);
+    if (isScope) scopes.set(name, checkedScope(value));
+    else links.set(name, value);
   }
-  return found;
+  return { links, scopes };
 }
 
 function decisionDir(root: string) {
@@ -88,7 +104,16 @@ function readDecision(origin: Source, id: string) {
 export function knowledge(cwd: string, args: string[]) {
   const [action = 'status'] = args;
   const project = realpathSync(git(cwd, 'rev-parse', '--show-toplevel'));
-  const links = sources(project);
+  const { links, scopes } = sources(project);
+  if (action === 'scope') {
+    const [, name, level] = args;
+    if (args.length !== 3 || !links.has(name) || name === 'project') {
+      throw new Error('Use rsc knowledge scope <named-source> <scope>. The default project scope is fixed.');
+    }
+    const scope = checkedScope(level);
+    git(project, 'config', '--local', scopeKey(name), scope);
+    return { source: name, scope };
+  }
   if (action === 'link') {
     const [, directory, option, alias] = args;
     if (!directory || !(args.length === 2 || (args.length === 4 && option === '--as'))) {
@@ -108,6 +133,7 @@ export function knowledge(cwd: string, args: string[]) {
   }
   if (action === 'unlink' && args.length <= 2) {
     const source = args[1] ?? 'project';
+    if (source !== 'project' && scopes.has(source)) git(project, 'config', '--local', '--unset-all', scopeKey(source));
     git(project, 'config', '--local', '--unset-all', sourceKey(source));
     return { linked: links.size > 1, removed: source };
   }
@@ -119,7 +145,7 @@ export function knowledge(cwd: string, args: string[]) {
   }
   const all = () => [...links.keys()].map(lookup);
   if (action === 'status' && args.length <= 1) {
-    return { linked: links.size > 0, root: links.get('project'), sources: all() };
+    return { linked: links.size > 0, root: links.get('project'), sources: all().map(s => ({ ...s, scope: scopes.get(s.source) ?? null })) };
   }
   if (!links.size) throw new Error('No external wiki linked. Run rsc knowledge link <repo> first.');
   if (action === 'list' && args.length === 1) {
@@ -131,6 +157,29 @@ export function knowledge(cwd: string, args: string[]) {
   if (parts.length > 2 || !parts.every(part => validId.test(part))) throw new Error('Invalid decision id');
   const id = parts.pop()!;
   const source = parts[0];
+  if (action === 'resolve') {
+    const task = args[3];
+    if (source || !(args.length === 2 || (args.length === 4 && args[2] === '--task'
+      && links.has(task) && scopes.get(task) === 'task'))) {
+      throw new Error('Use rsc knowledge resolve <id> [--task <linked-task>]');
+    }
+    const active = [...links.keys()].filter(name => scopes.get(name) !== 'task' || name === task);
+    const matches = active.map(lookup).filter(s => listIds(s.root).includes(id)).map(s => {
+      const scope = scopes.get(s.source);
+      if (!scope) throw new Error('Assign a scope with rsc knowledge scope ' + s.source + ' <scope>');
+      return { ...s, scope };
+    }).sort((a, b) => priority.indexOf(a.scope) - priority.indexOf(b.scope));
+    if (!matches.length) throw new Error('Unknown decision: ' + id);
+    const winner = matches[0];
+    const peers = matches.filter(item => item.scope === winner.scope).map(item => readDecision(item, id));
+    const agreeing = peers.map(note => note.source);
+    if (peers.some(note => note.markdown !== peers[0].markdown)) {
+      throw new Error('Conflicting ' + winner.scope + ' decisions. Clarify ' + agreeing.map(name => name + ':' + id).join(' or '));
+    }
+    const overridden = matches.slice(peers.length).map(({ source, scope }) => ({ source, scope }));
+    const reason = 'Most specific matching scope first: ' + [...new Set(matches.map(item => item.scope))].join(' > ');
+    return { ...peers[0], scope: winner.scope, agreeing, overridden, reason };
+  }
   if (action === 'write' && args.length === 3 && args[2].trim()) {
     const text = args[2];
     return writeDecision(lookup(source ?? 'project'), id, '---\ntype: decision\n---\n\n' + text + '\n');

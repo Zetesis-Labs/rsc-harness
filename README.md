@@ -254,6 +254,33 @@ node "$RSC" knowledge unlink org
   Anyone with access to the Git repository can read the other folders too.
   Use separate repositories for different access permissions.
 
+#### Resolving a decision across scopes
+
+Before unlinking the sources above, assign each named source a scope in this
+clone. The default source always has project scope. Source names alone carry
+no priority.
+
+```bash
+node "$RSC" knowledge scope org organization
+node "$RSC" knowledge scope payload technology
+node "$RSC" knowledge resolve retention
+mkdir -p ../memory/tasks/import
+node "$RSC" knowledge link ../memory/tasks/import --as import
+node "$RSC" knowledge scope import task
+node "$RSC" knowledge write import:retention "Keep import drafts for one day."
+node "$RSC" knowledge resolve retention --task import
+```
+
+`resolve` considers the selected task first, then project, technology and
+organization. A task applies only to the query that selects it. Without a task,
+the example returns the project's 7 days and identifies the organization's
+45-day default as overridden. The response includes the winning note and path,
+the priority order of matching scopes and the other sources that agree or lose.
+
+Different Markdown at the winning scope requires clarification. A matching
+source without a scope also needs an explicit choice. Use `knowledge status` to
+inspect assignments. Plain `read` and `share` still require an unambiguous ID.
+
 ### Three lanes, and the agent picks
 
 Every turn takes exactly one lane, and the agent names it in one line, in your language.
